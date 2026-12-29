@@ -72,13 +72,29 @@ def log(message):
 
 
 def http_json(url, key=None, payload=None, timeout=30):
+    """JSON call with retries on dropped connections.
+
+    Retrying an order POST is safe: client_order_id is idempotent on
+    the venue, so the same body answers the first order again instead
+    of placing a second one. The venue drops connections often
+    enough that a single attempt loses ticks.
+    """
     data = json.dumps(payload).encode() if payload is not None else None
     headers = {"Content-Type": "application/json"}
     if key:
         headers["Authorization"] = "Bearer " + key
-    req = urllib.request.Request(url, data=data, headers=headers)
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.load(resp)
+    last = None
+    for attempt in range(4):
+        req = urllib.request.Request(url, data=data, headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return json.load(resp)
+        except urllib.error.HTTPError:
+            raise
+        except Exception as err:  # RemoteDisconnected, URLError, timeouts
+            last = err
+            time.sleep(2 * (attempt + 1))
+    raise last
 
 
 def load_state():
@@ -164,6 +180,10 @@ class Bot:
         """One tagged market clip. Returns the venue answer or None."""
         qty = notional_usd / price
         self.state["counter"] += 1
+        # Persist the counter before sending: if the connection drops
+        # after the venue accepts, the id is never reused with a
+        # different body (that would be an idempotency conflict).
+        save_state(self.state)
         client_id = "mf1.%s.%d" % (self.commit8, self.state["counter"])
         payload = {
             "client_order_id": client_id,
