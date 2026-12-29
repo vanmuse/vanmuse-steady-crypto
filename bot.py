@@ -227,7 +227,11 @@ class Bot:
                 break
             remaining -= clip
             if remaining >= MIN_CLIP_USD:
-                time.sleep(20)
+                # The venue volume cap counts an agent's same-side
+                # orders together for a minute; spacing clips past
+                # that window lets each one fill instead of being
+                # clipped to whatever cap is left.
+                time.sleep(65)
 
     def flatten(self, held, prices):
         for symbol, item in held.items():
